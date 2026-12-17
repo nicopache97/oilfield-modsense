@@ -1,0 +1,10 @@
+{
+  "name": "pozo-1410s-modbus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Simulador local Modbus TCP con sensores de pozo y mapa Emerson 1410S",
+  "scripts": {
+    "dev": "python server.py --no-browser",
+    "start": "python server.py --no-browser"
+  }
+}

@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111a1d">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111a1d'/%3E%3Cpath d='M7 22V10h4l5 7 5-7h4v12h-4v-7l-5 7-5-7v7z' fill='%235bc0a5'/%3E%3C/svg%3E">
+  <title>Pozo 1410S · Simulador Modbus</title>
+  <style>
+    :root {
+      --bg: oklch(0.19 0.015 205); --surface: oklch(0.235 0.018 205);
+      --surface-2: oklch(0.27 0.02 205); --line: oklch(0.36 0.025 205);
+      --text: oklch(0.94 0.01 195); --muted: oklch(0.73 0.025 205);
+      --accent: oklch(0.75 0.11 175); --accent-dark: oklch(0.28 0.055 175);
+      --amber: oklch(0.79 0.12 75); --danger: oklch(0.7 0.16 25);
+      --shadow: 0 16px 40px oklch(0.08 0.01 205 / .24);
+    }
+    * { box-sizing: border-box; }
+    html { color-scheme: dark; }
+    body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font: 16px/1.55 "Trebuchet MS", Arial, sans-serif; }
+    button, input { font: inherit; }
+    button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 13px; background: var(--surface-2); color: var(--text); cursor: pointer; transition: background-color 160ms ease-out, border-color 160ms ease-out, transform 160ms ease-out; }
+    button:hover { background: oklch(0.32 0.025 205); border-color: var(--muted); }
+    button:active { transform: scale(.98); }
+    button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
+    button.primary { background: var(--accent-dark); border-color: var(--accent); }
+    button.ghost { background: transparent; }
+    button.danger { color: oklch(0.9 0.04 25); border-color: oklch(0.48 0.09 25); }
+    button.danger.active { background: var(--danger); color: oklch(0.16 0.03 25); }
+    button:disabled { opacity: .5; cursor: wait; }
+    code, .number, .reading, #log { font-family: Consolas, "Courier New", monospace; font-variant-numeric: tabular-nums; }
+    code { color: var(--accent); overflow-wrap: anywhere; }
+    .shell { width: min(1420px, 100%); margin: 0 auto; padding: 24px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-bottom: 22px; border-bottom: 1px solid var(--line); }
+    .brand { display: flex; gap: 13px; align-items: center; }
+    .brand-mark { display: grid; place-items: center; width: 44px; height: 44px; border: 1px solid var(--accent); border-radius: 10px; color: var(--accent); font: 700 20px Consolas, monospace; }
+    h1, h2, h3, p { margin-top: 0; }
+    h1 { margin-bottom: 2px; font-size: clamp(21px, 3vw, 28px); line-height: 1.2; letter-spacing: -.02em; }
+    h2 { font-size: 19px; margin-bottom: 4px; }
+    h3 { font-size: 16px; line-height: 1.35; }
+    .subtitle { color: var(--muted); margin: 0; font-size: 14px; }
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+    .overview { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 20px 0 24px; }
+    .stat { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+    .stat-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
+    .stat-value { margin-top: 5px; font-size: 24px; font-weight: 700; }
+    .stat-value small { font-size: 13px; color: var(--muted); font-weight: 400; }
+    .endpoint { margin-top: 7px; font-size: 14px; }
+    .live-line { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
+    .dot { width: 9px; height: 9px; flex: 0 0 9px; border-radius: 50%; background: var(--muted); }
+    .dot.on { background: var(--accent); box-shadow: 0 0 0 4px oklch(0.75 0.11 175 / .12); }
+    .dot.off { background: oklch(0.55 0.025 205); }
+    .dot.alarm { background: var(--danger); }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 350px; gap: 24px; align-items: start; }
+    .section-head { display: flex; align-items: end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .section-head p { color: var(--muted); margin: 0; font-size: 14px; }
+    .filters { display: flex; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+    .filters button { min-height: 38px; padding: 5px 10px; border: 0; background: transparent; font-size: 13px; }
+    .filters button.selected { background: var(--surface-2); color: var(--accent); }
+    .group-title { margin: 22px 0 10px; color: var(--amber); font-size: 13px; font-weight: 400; letter-spacing: .08em; text-transform: uppercase; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .sensor { padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); transition: border-color 180ms ease-out, opacity 180ms ease-out; }
+    .sensor.offline { background: oklch(0.21 0.012 205); }
+    .sensor.alarm { border-color: var(--danger); }
+    .sensor-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+    .sensor h3 { margin: 0 0 4px; }
+    .tag { color: var(--muted); font-size: 12px; }
+    .state { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); font-size: 12px; }
+    .reading { min-height: 49px; margin: 16px 0 4px; font-size: 31px; font-weight: 700; letter-spacing: -.04em; }
+    .reading small { color: var(--muted); font-size: 14px; font-weight: 400; letter-spacing: 0; }
+    .register { color: var(--muted); font-size: 12px; }
+    .controls { margin-top: 14px; }
+    .slider-row { display: grid; grid-template-columns: minmax(0, 1fr) 88px; gap: 10px; align-items: center; }
+    input[type="range"] { width: 100%; min-height: 44px; accent-color: var(--accent); cursor: pointer; }
+    input[type="number"] { width: 88px; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 7px; background: var(--bg); color: var(--text); }
+    .limits { min-height: 20px; margin-top: 3px; color: var(--muted); font-size: 12px; }
+    .offline-note { min-height: 69px; display: flex; align-items: center; color: var(--muted); font-size: 14px; }
+    .card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+    .card-actions button { padding: 7px 8px; font-size: 13px; }
+    .info-button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+    .info-icon { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid currentColor; border-radius: 50%; font: 700 12px Georgia, serif; }
+    .side { position: sticky; top: 16px; display: grid; gap: 14px; }
+    .panel { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); overflow: hidden; }
+    .panel-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 13px 14px; border-bottom: 1px solid var(--line); }
+    .panel-head h2 { margin: 0; font-size: 15px; }
+    .panel-head button { min-height: 36px; padding: 4px 8px; font-size: 12px; }
+    #log { height: 390px; overflow: auto; margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: oklch(0.84 0.025 195); background: oklch(0.16 0.012 205); font-size: 12px; line-height: 1.55; }
+    details { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+    summary { min-height: 44px; padding: 12px 14px; cursor: pointer; color: var(--text); }
+    .details-body { padding: 0 14px 14px; }
+    .settings { display: grid; gap: 8px; }
+    .settings button { text-align: left; }
+    .hint { color: var(--muted); font-size: 13px; }
+    .below { display: grid; gap: 12px; margin-top: 24px; }
+    .table-wrap { overflow: auto; max-height: 430px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { position: sticky; top: 0; background: var(--surface-2); color: var(--muted); }
+    .bool-row { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+    .bool-row input { width: 20px; height: 20px; accent-color: var(--accent); }
+    dialog { width: calc(100% - 32px); max-width: 700px; max-height: calc(100dvh - 40px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+    dialog::backdrop { background: oklch(0.08 0.01 205 / .78); }
+    .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px; border-bottom: 1px solid var(--line); }
+    .dialog-head h2 { margin: 0 0 5px; font-size: 22px; }
+    .dialog-head p { margin: 0; color: var(--muted); font-size: 14px; }
+    .close { flex: 0 0 44px; padding: 0; font-size: 24px; line-height: 1; }
+    .dialog-body { padding: 20px; overflow: auto; }
+    .dialog-body section { margin-bottom: 20px; }
+    .dialog-body h3 { margin-bottom: 7px; color: var(--amber); font-size: 14px; }
+    .dialog-body p { margin-bottom: 8px; }
+    .dialog-body ol { padding-left: 22px; }
+    .dialog-body li { margin-bottom: 8px; }
+    .dialog-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); }
+    .specs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .spec { padding: 10px; border-radius: 8px; background: var(--bg); }
+    .spec span { display: block; color: var(--muted); font-size: 12px; }
+    .spec strong { font-size: 14px; }
+    #toast { position: fixed; z-index: 5; left: 50%; bottom: 20px; transform: translate(-50%, 12px); max-width: calc(100% - 32px); padding: 10px 16px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface-2); color: var(--text); opacity: 0; pointer-events: none; transition: opacity 160ms ease-out, transform 160ms ease-out; }
+    #toast.show { opacity: 1; transform: translate(-50%, 0); }
+    [hidden] { display: none !important; }
+    @media (max-width: 1050px) {
+      .workspace { grid-template-columns: 1fr; }
+      .side { position: static; grid-template-columns: 1fr 1fr; }
+      #log { height: 260px; }
+    }
+    @media (max-width: 720px) {
+      .shell { padding: 16px; }
+      header, .section-head { align-items: flex-start; flex-direction: column; }
+      .header-actions { justify-content: flex-start; }
+      .overview, .grid, .side { grid-template-columns: 1fr; }
+      .filters { width: 100%; }
+      .filters button { flex: 1; }
+      .specs { grid-template-columns: 1fr; }
+    }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+    /* Lenguaje visual Apple: superficies claras, precisión y mucho aire. */
+    :root {
+      --bg: #f5f5f7; --surface: #ffffff; --surface-2: #f5f5f7; --line: #e5e5ea;
+      --text: #1d1d1f; --muted: #86868b; --accent: #0071e3; --accent-dark: #0071e3;
+      --amber: #86868b; --danger: #ff3b30; --shadow: 0 18px 50px rgba(0,0,0,.10);
+    }
+    html { color-scheme: light; }
+    body { background: #f5f5f7; color: #1d1d1f; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; letter-spacing: -.01em; }
+    header { position: sticky; z-index: 2; top: 0; margin: 0 -24px; padding: 16px 24px; border-bottom: 1px solid rgba(0,0,0,.06); background: rgba(245,245,247,.82); -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px); }
+    h1 { font-weight: 700; letter-spacing: -.035em; }
+    h2, h3 { font-weight: 600; letter-spacing: -.025em; }
+    .subtitle, .hint, .tag, .register, .limits, .section-head p, .state { color: #86868b; }
+    .brand-mark { width: 42px; height: 42px; border: 0; border-radius: 13px; background: #ffffff; color: #0071e3; box-shadow: 0 2px 12px rgba(0,0,0,.06); }
+    .brand-mark svg { width: 24px; height: 24px; }
+    button { min-height: 40px; padding: 8px 16px; border: 1px solid #d2d2d7; border-radius: 980px; background: #ffffff; color: #1d1d1f; font-weight: 500; box-shadow: none; }
+    button:hover { background: #f5f5f7; border-color: #c7c7cc; }
+    button.primary { border-color: #0071e3; background: #0071e3; color: #ffffff; }
+    button.primary:hover { border-color: #0060c9; background: #0060c9; }
+    button.ghost { border-color: transparent; background: transparent; color: #0071e3; }
+    button.ghost:hover { background: rgba(0,113,227,.07); border-color: transparent; }
+    button.danger { border-color: transparent; background: rgba(255,59,48,.09); color: #d70015; }
+    button.danger.active { border-color: #ff3b30; background: #ff3b30; color: #ffffff; }
+    button:focus-visible, input:focus-visible, summary:focus-visible { outline-color: #0071e3; }
+    code, .number, .reading, #log { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
+    code { padding: 2px 6px; border-radius: 6px; background: #f5f5f7; color: #1d1d1f; font-weight: 500; }
+    .overview { gap: 16px; margin-top: 28px; }
+    .stat, .sensor, .panel, details { border: 1px solid #e5e5ea; background: #ffffff; box-shadow: 0 4px 20px rgba(0,0,0,.035); }
+    .stat { border-radius: 20px; padding: 20px 22px; }
+    .stat-label { color: #86868b; font-weight: 600; letter-spacing: .02em; }
+    .stat-value { font-weight: 600; letter-spacing: -.035em; }
+    .stat-value small { color: #86868b; }
+    .live-line { color: #6e6e73; }
+    .dot { background: #aeaeb2; box-shadow: none; }
+    .dot.on { background: #30d158; box-shadow: none; }
+    .dot.off { background: #aeaeb2; }
+    .dot.alarm { background: #ff3b30; }
+    .workspace { gap: 20px; }
+    .section-head { margin-bottom: 18px; }
+    .filters { padding: 3px; border: 0; border-radius: 980px; background: #e8e8ed; }
+    .filters button { min-height: 34px; border: 0; border-radius: 980px; background: transparent; color: #6e6e73; }
+    .filters button:hover { background: rgba(255,255,255,.6); color: #1d1d1f; }
+    .filters button.selected { background: #ffffff; color: #0071e3; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .group-title { color: #86868b; font-weight: 600; letter-spacing: .02em; text-transform: none; }
+    .grid { gap: 16px; }
+    .sensor { padding: 20px; border-radius: 20px; }
+    .sensor:hover { border-color: #d2d2d7; }
+    .sensor.offline { background: #fafafc; box-shadow: none; }
+    .sensor.alarm { border-color: rgba(255,59,48,.45); }
+    .reading { font-weight: 500; letter-spacing: -.045em; }
+    .reading small { color: #86868b; font-weight: 400; }
+    .slider-row { grid-template-columns: minmax(0,1fr) 92px; }
+    input[type="range"] { accent-color: #0071e3; }
+    input[type="number"] { width: 92px; border: 1px solid #d2d2d7; border-radius: 12px; background: #ffffff; color: #1d1d1f; text-align: center; }
+    .card-actions { gap: 10px; margin-top: 16px; }
+    .card-actions button { font-weight: 500; }
+    .info-icon { font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 12px; font-weight: 600; }
+    .side { gap: 16px; }
+    .panel { border-radius: 20px; }
+    .panel-head { padding: 14px 18px; border-bottom-color: #e5e5ea; }
+    .panel-head button { color: #0071e3; }
+    #log { height: 390px; background: #fafafc; color: #48484a; font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
+    details { border-radius: 18px; }
+    summary { font-weight: 600; }
+    .settings button { text-align: center; }
+    .bool-row { border-bottom-color: #e5e5ea; }
+    .bool-row input { accent-color: #0071e3; }
+    .table-wrap { border-radius: 12px; }
+    th { background: rgba(250,250,252,.94); color: #86868b; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+    th, td { border-bottom-color: #e5e5ea; }
+    dialog { border: 0; border-radius: 24px; background: rgba(255,255,255,.96); color: #1d1d1f; -webkit-backdrop-filter: blur(30px); backdrop-filter: blur(30px); box-shadow: 0 24px 80px rgba(0,0,0,.20); }
+    dialog::backdrop { background: rgba(0,0,0,.28); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+    .dialog-head { padding: 24px; border-bottom-color: #e5e5ea; }
+    .dialog-head p, .dialog-body p { color: #6e6e73; }
+    .dialog-body { padding: 24px; }
+    .dialog-body h3 { color: #1d1d1f; font-size: 15px; }
+    .close { color: #6e6e73; font-weight: 400; }
+    .dialog-footer { border-top-color: #e5e5ea; }
+    .spec { border: 1px solid #e5e5ea; border-radius: 14px; background: #f5f5f7; }
+    .spec span { color: #86868b; }
+    #toast { border: 1px solid rgba(255,255,255,.18); border-radius: 980px; background: rgba(29,29,31,.92); color: #ffffff; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+    button { min-height: 44px; }
+    input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+    input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .brand, .brand > div:last-child { min-width: 0; }
+    .subtitle { overflow-wrap: anywhere; }
+    .filters button, .panel-head button { min-height: 44px; }
+    @media (max-width: 720px) {
+      header { margin: 0 -16px; padding: 14px 16px; }
+      .brand { width: 100%; }
+      .filters button { min-width: 0; padding: 5px 7px; font-size: 12px; white-space: nowrap; }
+      .header-actions { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 17a8 8 0 1 1 16 0"/><path d="m12 13 4-4"/><path d="M8 19h8"/><circle cx="12" cy="13" r="1.2"/></svg></div>
+        <div>
+          <h1>Pozo 1410S</h1>
+          <p class="subtitle">Simulador local · Emerson Wireless 1410S + antena 781S</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="guide" class="ghost" type="button">Guía Open ModScan</button>
+        <button id="auto" type="button">Pausar simulación</button>
+        <button id="esd" class="danger" type="button">Activar ESD</button>
+      </div>
+    </header>
+
+    <section class="overview" aria-label="Estado del gateway">
+      <div class="stat">
+        <div class="stat-label">Servidor Modbus TCP</div>
+        <div class="endpoint" id="endpoint">Iniciando…</div>
+        <div class="live-line" id="poll-status"><span class="dot"></span><span>Sin pedidos todavía</span></div>
+      </div>
+      <div class="stat"><div class="stat-label">Sensores en el mapa</div><div class="stat-value number" id="connected-count">—</div></div>
+      <div class="stat"><div class="stat-label">Estado del pozo</div><div class="stat-value" id="well-state">—</div></div>
+    </section>
+
+    <div class="workspace">
+      <main>
+        <div class="section-head">
+          <div><h2>Sensores de la instalación</h2><p>Solo presión y temperatura de cabeza inician conectados.</p></div>
+          <div class="filters" role="group" aria-label="Filtrar sensores">
+            <button type="button" data-filter="all" class="selected" aria-pressed="true">Todos</button>
+            <button type="button" data-filter="connected" aria-pressed="false">Conectados</button>
+            <button type="button" data-filter="offline" aria-pressed="false">Apagados</button>
+          </div>
+        </div>
+        <div id="sensors"></div>
+      </main>
+
+      <aside class="side">
+        <section class="panel">
+          <div class="panel-head"><h2>Llamados Modbus</h2><button id="clear-log" class="ghost" type="button">Limpiar vista</button></div>
+          <div id="log" role="log" aria-live="off">Esperando pedidos de Open ModScan…</div>
+        </section>
+        <details>
+          <summary>Configuración de la simulación</summary>
+          <div class="details-body settings">
+            <button id="swap" type="button">Float: palabra alta primero</button>
+            <button id="nan" type="button">NaN ante falla: no</button>
+            <button id="reset" type="button">Restaurar dos sensores iniciales</button>
+            <p class="hint">Un sensor apagado queda fuera del mapa y sus registros se leen como 0.</p>
+          </div>
+        </details>
+      </aside>
+    </div>
+
+    <div class="below">
+      <details>
+        <summary>Discretos Rosemount 702</summary>
+        <div class="details-body"><p class="hint">Booleanos en holding registers, valor 0 o 1. Se escriben con FC06.</p><div id="commands"></div></div>
+      </details>
+      <details>
+        <summary>Mapa Modbus y SYSTEM_DIAG</summary>
+        <div class="details-body table-wrap"><table id="map"><thead><tr><th>Registro</th><th>Punto Emerson</th><th>Tipo</th><th>Estado</th><th>Descripción</th></tr></thead><tbody></tbody></table></div>
+      </details>
+    </div>
+  </div>
+
+  <dialog id="info-dialog" aria-labelledby="dialog-title">
+    <div class="dialog-head"><div><h2 id="dialog-title">Información</h2><p id="dialog-subtitle"></p></div><button class="close ghost" type="button" data-close aria-label="Cerrar">×</button></div>
+    <div class="dialog-body" id="dialog-body"></div>
+    <div class="dialog-footer"><button class="ghost" type="button" data-close>Cerrar</button><button id="dialog-action" class="primary" type="button" hidden></button></div>
+  </dialog>
+  <div id="toast" role="status"></div>
+
+  <script>
+    const INFO = {
+      "WHP-3051.PV": ["Mide la presión en la cabeza del pozo. Es una variable esencial para supervisar integridad, producción y comportamiento del yacimiento.", "Transmisor roscado o bridado a una toma de presión de cabeza, con manifold de aislamiento. El dato llega al 1410S por WirelessHART."],
+      "WHP-3051.SV": ["Temperatura interna o del proceso asociada al transmisor de presión. Sirve para diagnóstico y compensación, no reemplaza una sonda de temperatura dedicada.", "Comparte la instalación del transmisor de cabeza. En este simulador se publica como una variable independiente del mismo tag."],
+      "CSG-3051.PV": ["Controla la presión del espacio anular entre casing y tubing. Ayuda a detectar migración de gas, comunicación del anular y problemas de barreras.", "Toma de presión en la salida del casing, con aislamiento y alivio según el diseño del pozo. Integración por WirelessHART."],
+      "TBG-3051.PV": ["Mide la presión dentro del tubing. Permite seguir la columna de producción y contrastarla con la presión de cabeza y del casing.", "Transmisor conectado a una toma en el tubing o cabezal, con manifold para aislar y drenar antes de intervenir."],
+      "FLW-3051.PV": ["Supervisa la presión de la línea de flujo aguas abajo del choke. Una caída puede indicar restricción, fuga o cambio de operación.", "Toma en flowline, aguas abajo del cabezal. Instalar con aislamiento y respetando rating de presión y materiales."],
+      "ANL-3051.PV": ["Mide presión anular para vigilar barreras y acumulación de presión en el pozo.", "Conexión a una toma del anular mediante manifold. La integración al gateway es inalámbrica; no lleva el Modbus al sensor."],
+      "SEP-3051.PV": ["Controla la presión del separador. Es clave para estabilizar la separación gas-líquido y proteger equipos aguas abajo.", "Toma en la etapa de gas o cuerpo del separador, con aislamiento. El transmisor publica PV por WirelessHART."],
+      "SEP-648.PV": ["Mide la temperatura del separador para controlar condiciones de separación, calentamiento y riesgo de hidratos.", "Sonda en termopozo instalado en el separador o línea asociada; transmisor de temperatura inalámbrico."],
+      "WHT-648.PV": ["Mide la temperatura del fluido en cabeza. Junto con la presión, es una de las dos variables esenciales de supervisión del pozo.", "Sensor RTD en termopozo sobre la línea de cabeza y transmisor WirelessHART. Evitar medir solo la temperatura ambiente."],
+      "FLOW-SMV.PV": ["Estima el caudal de petróleo producido. Permite seguir el aporte del pozo y detectar desviaciones de producción.", "Medición multivariable en línea, con elemento primario y configuración de fluido. Es una variable calculada por el medidor."],
+      "FLOW-SMV.SV": ["Caudal de gas asociado a la producción. Se usa para balance de fluidos y cálculo de GOR.", "Proviene del medidor multivariable configurado para gas. Requiere composición, presión y temperatura correctamente configuradas."],
+      "FLOW-SMV.TV": ["Caudal de agua producida. Ayuda a vigilar corte de agua, corrosión, inhibición y manejo de facilidades.", "Variable del paquete de medición multivariable o del modelo de producción; no es una sonda independiente en esta demo."],
+      "FLOW-SMV.QV": ["Porcentaje de agua y sedimentos básicos. Impacta en calidad del crudo, tratamiento y fiscalización.", "Variable calculada a partir del modelo de fluidos. En una planta real debe validarse contra análisis de laboratorio."],
+      "CHK-DVC.PV": ["Indica o manipula la apertura del choke. Regula contrapresión y caudal de producción del pozo.", "Posicionador digital sobre válvula choke. La señal de posición se integra al gateway; el control real requiere una estrategia segura."],
+      "ESP-VFD.PV": ["Frecuencia del variador de la bomba electro-sumergible. Determina velocidad, caudal y carga del sistema de levantamiento.", "Variable del variador ESP integrada a la red de supervisión. No representa una salida de control directa del 1410S."],
+      "ESP-VFD.SV": ["Corriente del motor ESP. Sirve para detectar sobrecarga, bombeo deficiente, desgaste y problemas eléctricos.", "Lectura provista por el variador o por medición eléctrica asociada. Las protecciones eléctricas son independientes de esta simulación."],
+      "ESP-PI.PV": ["Presión de admisión de la ESP. Ayuda a vigilar nivel sobre la bomba, cavitación y capacidad de levantamiento.", "Transmisor ubicado cerca del intake o valor entregado por el sistema ESP, según la instrumentación disponible."],
+      "ESP-9420.PV": ["Vibración del motor o bomba. El aumento sostenido puede anticipar desbalance, rodamientos dañados o condiciones anómalas.", "Sensor de vibración montado sobre el activo superficial o sistema de monitoreo asociado. No toda ESP downhole expone esta variable."],
+      "TNK-3308.PV": ["Nivel del tanque de almacenamiento. Permite controlar inventario, derrames y disponibilidad para recibir producción.", "Medidor guiado por radar o tecnología equivalente en la parte superior del tanque, configurado con geometría y rango."],
+      "H2S-928.PV": ["Detecta sulfuro de hidrógeno, un gas tóxico. La medición sirve para alarma y protección de personas.", "Detector de gas fijo en puntos de posible acumulación o fuga. Las alarmas de seguridad reales no dependen de esta página."],
+      "LEL-GAS.PV": ["Mide concentración de gas combustible como porcentaje del límite inferior de explosividad.", "Detector fijo cerca de posibles fuentes de fuga, ubicado según densidad del gas y ventilación. Requiere pruebas funcionales."],
+      "CALC.WATERCUT": ["Corte de agua calculado a partir de los caudales de agua y petróleo. No es un instrumento físico.", "Conectá FLOW-SMV.TV y FLOW-SMV.PV para obtener una base de cálculo representativa en la simulación."],
+      "CALC.GOR": ["Relación gas-petróleo calculada con los caudales de gas y petróleo. Sirve para caracterizar la producción.", "Conectá FLOW-SMV.SV y FLOW-SMV.PV. El valor es una demo de cálculo, no una medición fiscal."]
+    };
+
+    let state = null;
+    let built = false;
+    let currentFilter = "all";
+    let lastLogId = 0;
+    let activeSensorReg = null;
+    let busy = false;
+    const $ = id => document.getElementById(id);
+    const sensorsEl = $("sensors");
+    const logEl = $("log");
+    const dialog = $("info-dialog");
+
+    function el(tag, cls, text) {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      if (text != null) node.textContent = text;
+      return node;
+    }
+    function fmt(value, step = .1) {
+      const n = Number(value);
+      if (!Number.isFinite(n)) return "—";
+      return n.toFixed(step < .1 ? 2 : step < 1 ? 1 : 0);
+    }
+    function hexWords(words) {
+      return (words || []).map(w => "0x" + w.toString(16).toUpperCase().padStart(4, "0")).join(" ");
+    }
+    function toast(message) {
+      $("toast").textContent = message;
+      $("toast").classList.add("show");
+      clearTimeout(toast.timer);
+      toast.timer = setTimeout(() => $("toast").classList.remove("show"), 2600);
+    }
+    async function post(url, body) {
+      const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const payload = await res.json();
+      if (!res.ok) throw new Error(payload.error || "No se pudo completar la acción");
+      return payload;
+    }
+    async function action(url, body, message) {
+      if (busy) return;
+      busy = true;
+      try {
+        apply(await post(url, body));
+        if (message) toast(message);
+      } catch (err) { toast(err.message); }
+      finally { busy = false; }
+    }
+
+    function build(next) {
+      const cards = next.points.filter(p => p.kind === "process" || p.kind === "calc");
+      const groups = [...new Set(cards.map(p => p.group))];
+      groups.forEach(group => {
+        const heading = el("h2", "group-title", group);
+        heading.dataset.group = group;
+        const grid = el("div", "grid");
+        grid.dataset.group = group;
+        cards.filter(p => p.group === group).forEach(sensor => grid.appendChild(sensorCard(sensor)));
+        sensorsEl.append(heading, grid);
+      });
+      buildMap(next);
+      buildCommands(next);
+      built = true;
+    }
+
+    function sensorCard(sensor) {
+      const card = el("article", "sensor");
+      card.dataset.reg = sensor.reg;
+      const top = el("div", "sensor-top");
+      const title = el("div");
+      title.append(el("h3", null, sensor.label), el("div", "tag", sensor.hart + " · " + sensor.model));
+      const statePill = el("span", "state");
+      statePill.append(el("span", "dot"), el("span", "state-text"));
+      top.append(title, statePill);
+      const reading = el("div", "reading");
+      reading.append(el("span", "reading-value"), el("small", "reading-unit"));
+      const register = el("div", "register", "HR " + sensor.reg + "–" + (sensor.reg + 1) + " · float 32 bits");
+      const controls = el("div", "controls");
+      const sliderRow = el("div", "slider-row");
+      const range = document.createElement("input");
+      range.type = "range"; range.min = sensor.min; range.max = sensor.max; range.step = sensor.step;
+      range.setAttribute("aria-label", "Valor de " + sensor.label);
+      const number = document.createElement("input");
+      number.type = "number"; number.min = sensor.min; number.max = sensor.max; number.step = sensor.step;
+      number.setAttribute("aria-label", "Valor numérico de " + sensor.label);
+      range.addEventListener("input", () => { number.value = range.value; reading.querySelector(".reading-value").textContent = fmt(range.value, sensor.step); });
+      range.addEventListener("change", () => action("/api/sensor", { reg: sensor.reg, value: Number(range.value) }, "Valor actualizado en Modbus"));
+      number.addEventListener("change", () => {
+        const entered = Number(number.value);
+        if (!Number.isFinite(entered) || number.value.trim() === "") { toast("Ingresá un número válido"); number.value = fmt(sensor.value, sensor.step); return; }
+        const value = Math.max(sensor.min, Math.min(sensor.max, entered));
+        number.value = fmt(value, sensor.step); range.value = value;
+        action("/api/sensor", { reg: sensor.reg, value }, "Valor actualizado en Modbus");
+      });
+      sliderRow.append(range, number);
+      controls.append(sliderRow, el("div", "limits", "Rango " + sensor.min + "–" + sensor.max + " " + sensor.unit));
+      const offline = el("div", "offline-note", "Apagado: fuera del mapa Modbus. La lectura de estos registros devuelve 0.");
+      const actions = el("div", "card-actions");
+      const info = el("button", "info-button ghost");
+      info.type = "button";
+      info.innerHTML = '<span class="info-icon" aria-hidden="true">i</span><span>Información</span>';
+      info.setAttribute("aria-label", "Información de " + sensor.label);
+      info.addEventListener("click", () => openSensor(sensor.reg));
+      const toggle = el("button", "toggle"); toggle.type = "button";
+      toggle.addEventListener("click", () => toggleSensor(sensor.reg));
+      actions.append(info, toggle);
+      card.append(top, reading, register, controls, offline, actions);
+      return card;
+    }
+
+    function buildMap(next) {
+      const body = $("map").querySelector("tbody");
+      [...next.points].sort((a, b) => a.reg - b.reg).forEach(item => {
+        const tr = document.createElement("tr"); tr.dataset.reg = item.reg;
+        [String(item.reg), item.hart, item.dtype, "", item.note || item.label + (item.unit ? " (" + item.unit + ")" : "")].forEach(text => tr.appendChild(el("td", null, text)));
+        body.appendChild(tr);
+      });
+    }
+    function buildCommands(next) {
+      next.points.filter(p => p.kind === "command").forEach(point => {
+        const label = el("label", "bool-row"); label.dataset.reg = point.reg;
+        const input = document.createElement("input"); input.type = "checkbox";
+        input.addEventListener("change", () => action("/api/bool", { reg: point.reg, value: input.checked }, point.hart + " actualizado"));
+        const text = el("div"); text.append(el("div", null, point.label), el("div", "tag", point.hart + " · HR " + point.reg));
+        label.append(input, text); $("commands").appendChild(label);
+      });
+    }
+
+    function apply(next) {
+      state = next;
+      if (!built) build(next);
+      const mb = next.modbus;
+      $("endpoint").innerHTML = "IP <code>" + mb.host + "</code> · puerto <code>" + mb.port + "</code> · ID <code>" + mb.unitId + "</code>";
+      const age = next.lastRequestAgeMs;
+      const live = age != null && age < 3500;
+      $("poll-status").replaceChildren(el("span", "dot" + (live ? " on" : "")), el("span", null, age == null ? "Sin pedidos todavía" : live ? "Recibiendo pedidos" : "Último pedido hace " + (age / 1000).toFixed(1) + " s"));
+      $("connected-count").textContent = next.connectedSensors + " / " + next.totalSensors;
+      $("well-state").textContent = next.kpis.state;
+      $("auto").textContent = next.auto ? "Pausar simulación" : "Reanudar simulación";
+      $("swap").textContent = next.swapFloat ? "Float: palabra baja primero" : "Float: palabra alta primero";
+      $("nan").textContent = next.errorAsNan ? "NaN ante falla: sí" : "NaN ante falla: no";
+      $("esd").textContent = next.kpis.esd ? "Desactivar ESD" : "Activar ESD";
+      $("esd").classList.toggle("active", next.kpis.esd);
+      next.points.forEach(point => {
+        if (point.kind === "process" || point.kind === "calc") updateCard(point);
+        if (point.kind === "command") {
+          const input = $("commands").querySelector('[data-reg="' + point.reg + '"] input');
+          if (input && document.activeElement !== input) input.checked = !!point.value;
+        }
+        const row = $("map").querySelector('tr[data-reg="' + point.reg + '"]');
+        if (row) row.children[3].textContent = point.published ? "Publicado" : "Sin mapear · 0";
+      });
+      applyFilter();
+      if (dialog.open && activeSensorReg != null) updateDialogAction();
+    }
+
+    function updateCard(point) {
+      const card = sensorsEl.querySelector('.sensor[data-reg="' + point.reg + '"]');
+      if (!card) return;
+      card.classList.toggle("offline", !point.connected);
+      card.classList.toggle("alarm", point.connected && point.alarm);
+      card.dataset.connected = String(point.connected);
+      const dot = card.querySelector(".dot");
+      dot.className = "dot " + (!point.connected ? "off" : point.alarm ? "alarm" : "on");
+      card.querySelector(".state-text").textContent = point.connected ? point.alarm ? "Alarma" : "Conectado" : "Apagado";
+      const active = document.activeElement;
+      if (!card.contains(active) || !["range", "number"].includes(active.type)) card.querySelector(".reading-value").textContent = point.connected ? fmt(point.value, point.step) : "—";
+      card.querySelector(".reading-unit").textContent = point.connected ? " " + point.unit : "";
+      card.querySelector(".register").textContent = "HR " + point.reg + "–" + (point.reg + 1) + " · " + (point.connected ? hexWords(point.words) : "0x0000 0x0000");
+      card.querySelector(".controls").hidden = !point.connected || !point.writable;
+      const offlineNote = card.querySelector(".offline-note");
+      offlineNote.hidden = point.connected && point.writable;
+      offlineNote.textContent = point.connected ? "Valor calculado por la simulación; no admite edición directa." : "Apagado: fuera del mapa Modbus. La lectura de estos registros devuelve 0.";
+      const range = card.querySelector('input[type="range"]');
+      const number = card.querySelector('input[type="number"]');
+      if (document.activeElement !== range && document.activeElement !== number) { range.value = point.value; number.value = fmt(point.value, point.step); }
+      const toggle = card.querySelector(".toggle");
+      toggle.textContent = point.connected ? "Desconectar" : "Conectar";
+      toggle.classList.toggle("primary", !point.connected);
+    }
+
+    function applyFilter() {
+      if (!state) return;
+      state.points.filter(p => p.kind === "process" || p.kind === "calc").forEach(point => {
+        const card = sensorsEl.querySelector('.sensor[data-reg="' + point.reg + '"]');
+        if (card) card.hidden = currentFilter === "connected" && !point.connected || currentFilter === "offline" && point.connected;
+      });
+      sensorsEl.querySelectorAll(".grid").forEach(grid => {
+        const visible = [...grid.querySelectorAll(".sensor")].some(card => !card.hidden);
+        grid.hidden = !visible;
+        sensorsEl.querySelector('.group-title[data-group="' + grid.dataset.group + '"]').hidden = !visible;
+      });
+    }
+
+    async function toggleSensor(reg) {
+      const point = state.points.find(p => p.reg === reg);
+      if (!point) return;
+      await action("/api/connect", { reg, connected: !point.connected }, point.hart + (point.connected ? " desconectado" : " conectado"));
+    }
+
+    function openSensor(reg) {
+      const point = state.points.find(p => p.reg === reg);
+      if (!point) return;
+      activeSensorReg = reg;
+      $("dialog-title").textContent = point.label;
+      $("dialog-subtitle").textContent = point.model + " · " + point.hart + " · " + (point.connected ? "conectado" : "apagado");
+      const body = $("dialog-body"); body.replaceChildren();
+      const info = INFO[point.hart] || ["Variable de proceso de la instalación de demostración.", "El dato se integra al gateway por WirelessHART y se publica en el mapa Modbus configurado."];
+      body.append(infoSection("Qué hace en la planta", info[0]), infoSection("Cómo se conecta en campo", info[1]));
+      const mbSection = el("section"); mbSection.append(el("h3", null, "Cómo leerlo desde Open ModScan"));
+      const specs = el("div", "specs");
+      [["Servidor", state.modbus.host + ":" + state.modbus.port], ["Device ID", String(state.modbus.unitId)], ["Función", "FC03 · Holding Registers"], ["Address / length", point.reg + " / 2"], ["Dato", "Float IEEE-754 · " + (state.swapFloat ? "palabra baja primero" : "palabra alta primero")], ["Estado actual", point.connected ? hexWords(point.words) : "Sin mapear · devuelve 0"]].forEach(([label, value]) => {
+        const spec = el("div", "spec"); spec.append(el("span", null, label), el("strong", "number", value)); specs.appendChild(spec);
+      });
+      mbSection.append(specs, el("p", "hint", "Si Open ModScan numera desde 1, sumá 1 a la address. Para escribir el float usá FC16 con dos registros; esta demo no controla equipos reales."));
+      body.appendChild(mbSection);
+      updateDialogAction();
+      dialog.showModal();
+    }
+    function infoSection(title, text) { const section = el("section"); section.append(el("h3", null, title), el("p", null, text)); return section; }
+    function updateDialogAction() {
+      const point = state.points.find(p => p.reg === activeSensorReg);
+      if (!point) return;
+      const button = $("dialog-action"); button.hidden = false;
+      button.textContent = point.connected ? "Desconectar del Modbus" : "Conectar al Modbus";
+      button.classList.toggle("danger", point.connected);
+      button.classList.toggle("primary", !point.connected);
+    }
+    function openGuide() {
+      activeSensorReg = null;
+      $("dialog-title").textContent = "Primera lectura en Open ModScan";
+      $("dialog-subtitle").textContent = "Presión de cabeza · WHP-3051.PV";
+      const body = $("dialog-body"); body.replaceChildren();
+      const list = document.createElement("ol");
+      ["Abrí una conexión Modbus TCP a " + state.modbus.host + ", puerto " + state.modbus.port + ", Device ID " + state.modbus.unitId + ".", "Seleccioná FC03 Read Holding Registers, address 20000 y length 2.", "Interpretá el resultado como float de 32 bits. El orden inicial es palabra alta primero; el valor actual se muestra abajo.", "Cada llamado aparece en el panel Llamados Modbus. Para probar un sensor apagado, leé por ejemplo address 20004, length 2: devuelve dos ceros."].forEach(text => list.appendChild(el("li", null, text)));
+      const whp = state.points.find(p => p.hart === "WHP-3051.PV");
+      body.append(list, infoSection("Lectura actual", fmt(whp.value, whp.step) + " psi · " + hexWords(whp.words)), infoSection("Registro de referencia", "SYSTEM_DIAG.CONST_FLOAT está en address 49012, length 2 y vale 12345.0. Si la herramienta numera desde 1, usá 49013."));
+      $("dialog-action").hidden = true;
+      dialog.showModal();
+    }
+
+    function appendLogs(entries) {
+      if (!entries.length) return;
+      const nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 45;
+      if (logEl.textContent.startsWith("Esperando")) logEl.textContent = "";
+      logEl.textContent += (logEl.textContent ? "\n" : "") + entries.map(e => e.t + "  " + e.text).join("\n");
+      const lines = logEl.textContent.split("\n");
+      if (lines.length > 300) logEl.textContent = lines.slice(-300).join("\n");
+      lastLogId = entries[entries.length - 1].id;
+      if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+    }
+    async function refresh() {
+      try {
+        const next = await fetch("/api/state").then(r => { if (!r.ok) throw new Error(); return r.json(); });
+        apply(next);
+        const logs = await fetch("/api/logs?since=" + lastLogId).then(r => r.json());
+        appendLogs(logs.entries || []);
+      } catch (err) {
+        $("poll-status").textContent = "Servidor local no disponible";
+      }
+    }
+
+    document.querySelectorAll("[data-filter]").forEach(button => button.addEventListener("click", () => {
+      currentFilter = button.dataset.filter;
+      document.querySelectorAll("[data-filter]").forEach(item => { const selected = item === button; item.classList.toggle("selected", selected); item.setAttribute("aria-pressed", String(selected)); });
+      applyFilter();
+    }));
+    document.querySelectorAll("[data-close]").forEach(button => button.addEventListener("click", () => dialog.close()));
+    dialog.addEventListener("click", event => { if (event.target === dialog) { const r = dialog.getBoundingClientRect(); if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) dialog.close(); } });
+    $("dialog-action").addEventListener("click", async () => { await toggleSensor(activeSensorReg); if (dialog.open) openSensor(activeSensorReg); });
+    $("guide").addEventListener("click", openGuide);
+    $("auto").addEventListener("click", () => action("/api/auto", { value: !state.auto }));
+    $("swap").addEventListener("click", () => action("/api/swap", { value: !state.swapFloat }));
+    $("nan").addEventListener("click", () => action("/api/nan", { value: !state.errorAsNan }));
+    $("reset").addEventListener("click", () => action("/api/reset", {}, "Se restauraron los dos sensores esenciales"));
+    $("esd").addEventListener("click", () => { const esd = state.points.find(p => p.hart === "ESD-702.PV"); action("/api/bool", { reg: esd.reg, value: !state.kpis.esd }); });
+    $("clear-log").addEventListener("click", () => { logEl.textContent = "Vista limpia. Los nuevos llamados seguirán apareciendo."; });
+    refresh();
+    setInterval(refresh, 750);
+  </script>
+</body>
+</html>
