@@ -18,11 +18,11 @@
     * { box-sizing: border-box; }
     html { color-scheme: dark; }
     body { margin: 0; min-height: 100dvh; background: var(--bg); color: var(--text); font: 16px/1.55 "Trebuchet MS", Arial, sans-serif; }
-    button, input { font: inherit; }
+    button, input, select { font: inherit; }
     button { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 13px; background: var(--surface-2); color: var(--text); cursor: pointer; transition: background-color 160ms ease-out, border-color 160ms ease-out, transform 160ms ease-out; }
     button:hover { background: oklch(0.32 0.025 205); border-color: var(--muted); }
     button:active { transform: scale(.98); }
-    button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
+    button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 3px solid var(--amber); outline-offset: 3px; }
     button.primary { background: var(--accent-dark); border-color: var(--accent); }
     button.ghost { background: transparent; }
     button.danger { color: oklch(0.9 0.04 25); border-color: oklch(0.48 0.09 25); }
@@ -41,6 +41,16 @@
     .subtitle { color: var(--muted); margin: 0; font-size: 14px; }
     .header-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
     .overview { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 12px; margin: 20px 0 24px; }
+    .connection { margin: 20px 0 16px; padding: 18px; }
+    .connection-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+    .connection-head h2 { margin: 0; }
+    .connection-controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 12px; align-items: end; }
+    .field { display: grid; gap: 5px; min-width: 0; color: var(--muted); font-size: 12px; }
+    .field input, .field select { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); color: var(--text); }
+    .connection-controls .primary { min-height: 44px; }
+    .connection-note { margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+    .connection-error { margin: 12px 0 0; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
+    .transport-badge { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
     .stat { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
     .stat-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .08em; }
     .stat-value { margin-top: 5px; font-size: 24px; font-weight: 700; }
@@ -156,10 +166,16 @@
     button.ghost:hover { background: rgba(0,113,227,.07); border-color: transparent; }
     button.danger { border-color: transparent; background: rgba(255,59,48,.09); color: #d70015; }
     button.danger.active { border-color: #ff3b30; background: #ff3b30; color: #ffffff; }
-    button:focus-visible, input:focus-visible, summary:focus-visible { outline-color: #0071e3; }
+    button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline-color: #0071e3; }
     code, .number, .reading, #log { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif; }
     code { padding: 2px 6px; border-radius: 6px; background: #f5f5f7; color: #1d1d1f; font-weight: 500; }
-    .overview { gap: 16px; margin-top: 28px; }
+    .overview { gap: 16px; margin-top: 20px; }
+    .connection { margin-top: 24px; padding: 20px 22px; border-radius: 20px; }
+    .field { color: #86868b; font-weight: 500; }
+    .field input, .field select { border: 1px solid #d2d2d7; border-radius: 12px; background: #ffffff; color: #1d1d1f; }
+    .connection-note { color: #6e6e73; }
+    .connection-error { color: #d70015; }
+    .transport-badge { color: #6e6e73; }
     .stat, .sensor, .panel, details { border: 1px solid #e5e5ea; background: #ffffff; box-shadow: 0 4px 20px rgba(0,0,0,.035); }
     .stat { border-radius: 20px; padding: 20px 22px; }
     .stat-label { color: #86868b; font-weight: 600; letter-spacing: .02em; }
@@ -245,9 +261,49 @@
       </div>
     </header>
 
+    <section class="panel connection" id="connection-panel" aria-labelledby="connection-title">
+      <div class="connection-head">
+        <h2 id="connection-title">Conexión Modbus</h2>
+        <span class="transport-badge" id="transport-state"><span class="dot"></span><span>Iniciando…</span></span>
+      </div>
+      <div class="connection-controls">
+        <label class="field">Modo
+          <select id="modbus-mode">
+            <option value="rtu" selected>Modbus RTU</option>
+            <option value="tcp">Modbus TCP</option>
+          </select>
+        </label>
+        <label class="field rtu-setting">Puerto serie
+          <input id="serial-port" list="serial-ports" value="COM6" autocomplete="off" spellcheck="false">
+          <datalist id="serial-ports"></datalist>
+        </label>
+        <label class="field rtu-setting">Velocidad
+          <select id="serial-baudrate">
+            <option>1200</option><option>2400</option><option>4800</option><option selected>9600</option>
+            <option>19200</option><option>38400</option><option>57600</option><option>115200</option>
+          </select>
+        </label>
+        <label class="field rtu-setting">Bits de datos
+          <select id="serial-bytesize"><option selected>8</option><option>7</option></select>
+        </label>
+        <label class="field rtu-setting">Paridad
+          <select id="serial-parity"><option value="N" selected>Ninguna (N)</option><option value="E">Par (E)</option><option value="O">Impar (O)</option></select>
+        </label>
+        <label class="field rtu-setting">Bits de parada
+          <select id="serial-stopbits"><option selected>1</option><option>2</option></select>
+        </label>
+        <label class="field">Device ID / esclavo
+          <input id="modbus-unit" type="number" min="1" max="247" value="1">
+        </label>
+        <button id="apply-connection" class="primary" type="button">Aplicar y activar</button>
+      </div>
+      <p class="connection-note" id="connection-note">Predeterminado: RTU en COM6, 9600, 8N1. El maestro debe usar exactamente los mismos parámetros.</p>
+      <p class="connection-error" id="connection-error" role="alert" hidden></p>
+    </section>
+
     <section class="overview" aria-label="Estado del gateway">
       <div class="stat">
-        <div class="stat-label">Servidor Modbus TCP</div>
+        <div class="stat-label" id="transport-label">Servidor Modbus RTU</div>
         <div class="endpoint" id="endpoint">Iniciando…</div>
         <div class="live-line" id="poll-status"><span class="dot"></span><span>Sin pedidos todavía</span></div>
       </div>
@@ -337,6 +393,7 @@
     let lastLogId = 0;
     let activeSensorReg = null;
     let busy = false;
+    let connectionDirty = false;
     const $ = id => document.getElementById(id);
     const sensorsEl = $("sensors");
     const logEl = $("log");
@@ -365,7 +422,10 @@
     async function post(url, body) {
       const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const payload = await res.json();
-      if (!res.ok) throw new Error(payload.error || "No se pudo completar la acción");
+      if (!res.ok) {
+        if (payload.state) apply(payload.state);
+        throw new Error(payload.error || "No se pudo completar la acción");
+      }
       return payload;
     }
     async function action(url, body, message) {
@@ -457,14 +517,54 @@
       });
     }
 
+    function updateConnectionMode() {
+      const rtu = $("modbus-mode").value === "rtu";
+      document.querySelectorAll(".rtu-setting").forEach(field => { field.hidden = !rtu; });
+      $("connection-note").textContent = rtu
+        ? "El maestro RTU debe usar el mismo COM, velocidad, formato y Device ID. Al cambiar de modo se cierra el transporte anterior."
+        : "TCP usa 127.0.0.1 y prueba el puerto 502; si está ocupado, utiliza 1502. Al cambiar de modo se cierra el puerto serie.";
+    }
+
+    function syncConnection(next) {
+      const mb = next.modbus;
+      const ports = $("serial-ports");
+      ports.replaceChildren();
+      (mb.availablePorts || []).forEach(port => {
+        const option = document.createElement("option"); option.value = port; ports.appendChild(option);
+      });
+      if (!connectionDirty) {
+        $("modbus-mode").value = mb.mode;
+        $("modbus-unit").value = mb.unitId;
+        $("serial-port").value = mb.serial.port;
+        $("serial-baudrate").value = mb.serial.baudrate;
+        $("serial-bytesize").value = mb.serial.bytesize;
+        $("serial-parity").value = mb.serial.parity;
+        $("serial-stopbits").value = mb.serial.stopbits;
+      }
+      updateConnectionMode();
+    }
+
     function apply(next) {
       state = next;
       if (!built) build(next);
       const mb = next.modbus;
-      $("endpoint").innerHTML = "IP <code>" + mb.host + "</code> · puerto <code>" + mb.port + "</code> · ID <code>" + mb.unitId + "</code>";
+      syncConnection(next);
+      $("transport-label").textContent = mb.mode === "rtu" ? "Servidor Modbus RTU" : "Servidor Modbus TCP";
+      if (mb.mode === "rtu") {
+        const serial = mb.serial;
+        $("endpoint").innerHTML = "<code>" + serial.port + "</code> · <code>" + serial.baudrate + "</code> baud · <code>" + serial.bytesize + serial.parity + serial.stopbits + "</code> · ID <code>" + mb.unitId + "</code>";
+      } else {
+        $("endpoint").innerHTML = "IP <code>" + mb.host + "</code> · puerto <code>" + (mb.port ?? "—") + "</code> · ID <code>" + mb.unitId + "</code>";
+      }
+      const transportText = $("transport-state").querySelector("span:last-child");
+      $("transport-state").querySelector(".dot").className = "dot" + (mb.running ? " on" : mb.error ? " alarm" : "");
+      transportText.textContent = mb.running ? (mb.mode === "rtu" ? "RTU activo" : "TCP activo") : "Transporte detenido";
+      $("connection-error").hidden = !mb.error;
+      $("connection-error").textContent = mb.error || "";
       const age = next.lastRequestAgeMs;
-      const live = age != null && age < 3500;
-      $("poll-status").replaceChildren(el("span", "dot" + (live ? " on" : "")), el("span", null, age == null ? "Sin pedidos todavía" : live ? "Recibiendo pedidos" : "Último pedido hace " + (age / 1000).toFixed(1) + " s"));
+      const live = mb.running && age != null && age < 3500;
+      const pollText = !mb.running ? "Sin servidor Modbus activo" : age == null ? "Sin pedidos todavía" : live ? "Recibiendo pedidos" : "Último pedido hace " + (age / 1000).toFixed(1) + " s";
+      $("poll-status").replaceChildren(el("span", "dot" + (live ? " on" : "")), el("span", null, pollText));
       $("connected-count").textContent = next.connectedSensors + " / " + next.totalSensors;
       $("well-state").textContent = next.kpis.state;
       $("auto").textContent = next.auto ? "Pausar simulación" : "Reanudar simulación";
@@ -540,7 +640,10 @@
       body.append(infoSection("Qué hace en la planta", info[0]), infoSection("Cómo se conecta en campo", info[1]));
       const mbSection = el("section"); mbSection.append(el("h3", null, "Cómo leerlo desde Open ModScan"));
       const specs = el("div", "specs");
-      [["Servidor", state.modbus.host + ":" + state.modbus.port], ["Device ID", String(state.modbus.unitId)], ["Función", "FC03 · Holding Registers"], ["Address / length", point.reg + " / 2"], ["Dato", "Float IEEE-754 · " + (state.swapFloat ? "palabra baja primero" : "palabra alta primero")], ["Estado actual", point.connected ? hexWords(point.words) : "Sin mapear · devuelve 0"]].forEach(([label, value]) => {
+      const endpoint = state.modbus.mode === "rtu"
+        ? state.modbus.serial.port + " · " + state.modbus.serial.baudrate + " · " + state.modbus.serial.bytesize + state.modbus.serial.parity + state.modbus.serial.stopbits
+        : state.modbus.host + ":" + state.modbus.port;
+      [["Conexión", (state.modbus.mode === "rtu" ? "RTU · " : "TCP · ") + endpoint], ["Device ID", String(state.modbus.unitId)], ["Función", "FC03 · Holding Registers"], ["Address / length", point.reg + " / 2"], ["Dato", "Float IEEE-754 · " + (state.swapFloat ? "palabra baja primero" : "palabra alta primero")], ["Estado actual", point.connected ? hexWords(point.words) : "Sin mapear · devuelve 0"]].forEach(([label, value]) => {
         const spec = el("div", "spec"); spec.append(el("span", null, label), el("strong", "number", value)); specs.appendChild(spec);
       });
       mbSection.append(specs, el("p", "hint", "Si Open ModScan numera desde 1, sumá 1 a la address. Para escribir el float usá FC16 con dos registros; esta demo no controla equipos reales."));
@@ -563,7 +666,11 @@
       $("dialog-subtitle").textContent = "Presión de cabeza · WHP-3051.PV";
       const body = $("dialog-body"); body.replaceChildren();
       const list = document.createElement("ol");
-      ["Abrí una conexión Modbus TCP a " + state.modbus.host + ", puerto " + state.modbus.port + ", Device ID " + state.modbus.unitId + ".", "Seleccioná FC03 Read Holding Registers, address 20000 y length 2.", "Interpretá el resultado como float de 32 bits. El orden inicial es palabra alta primero; el valor actual se muestra abajo.", "Cada llamado aparece en el panel Llamados Modbus. Para probar un sensor apagado, leé por ejemplo address 20004, length 2: devuelve dos ceros."].forEach(text => list.appendChild(el("li", null, text)));
+      const mb = state.modbus;
+      const connectionStep = mb.mode === "rtu"
+        ? "En Open ModScan elegí conexión Serial Port / RTU: " + mb.serial.port + ", " + mb.serial.baudrate + " baudios, " + mb.serial.bytesize + mb.serial.parity + mb.serial.stopbits + ", Device ID " + mb.unitId + ". El otro extremo del enlace serie debe corresponder a ese COM."
+        : "Abrí una conexión Modbus TCP a " + mb.host + ", puerto " + mb.port + ", Device ID " + mb.unitId + ".";
+      [connectionStep, "Seleccioná FC03 Read Holding Registers, address 20000 y length 2.", "Interpretá el resultado como float de 32 bits. El orden inicial es palabra alta primero; el valor actual se muestra abajo.", "Cada llamado aparece en el panel Llamados Modbus. Para probar un sensor apagado, leé por ejemplo address 20004, length 2: devuelve dos ceros."].forEach(text => list.appendChild(el("li", null, text)));
       const whp = state.points.find(p => p.hart === "WHP-3051.PV");
       body.append(list, infoSection("Lectura actual", fmt(whp.value, whp.step) + " psi · " + hexWords(whp.words)), infoSection("Registro de referencia", "SYSTEM_DIAG.CONST_FLOAT está en address 49012, length 2 y vale 12345.0. Si la herramienta numera desde 1, usá 49013."));
       $("dialog-action").hidden = true;
@@ -606,6 +713,26 @@
     $("reset").addEventListener("click", () => action("/api/reset", {}, "Se restauraron los dos sensores esenciales"));
     $("esd").addEventListener("click", () => { const esd = state.points.find(p => p.hart === "ESD-702.PV"); action("/api/bool", { reg: esd.reg, value: !state.kpis.esd }); });
     $("clear-log").addEventListener("click", () => { logEl.textContent = "Vista limpia. Los nuevos llamados seguirán apareciendo."; });
+    $("connection-panel").addEventListener("input", () => { connectionDirty = true; });
+    $("modbus-mode").addEventListener("change", () => { connectionDirty = true; updateConnectionMode(); });
+    $("apply-connection").addEventListener("click", async () => {
+      const button = $("apply-connection");
+      const config = {
+        mode: $("modbus-mode").value,
+        unitId: Number($("modbus-unit").value),
+        rtu: {
+          port: $("serial-port").value,
+          baudrate: Number($("serial-baudrate").value),
+          bytesize: Number($("serial-bytesize").value),
+          parity: $("serial-parity").value,
+          stopbits: Number($("serial-stopbits").value)
+        }
+      };
+      connectionDirty = false;
+      button.disabled = true;
+      await action("/api/modbus", config, "Conexión Modbus actualizada");
+      button.disabled = false;
+    });
     refresh();
     setInterval(refresh, 750);
   </script>

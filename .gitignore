@@ -5,3 +5,5 @@ node_modules/
 .env
 *.log
 captura*.png
+modbus_config.json
+modbus_config.tmp

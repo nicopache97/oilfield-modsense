@@ -2,7 +2,7 @@
 
 Simulador local de un gateway **Emerson Wireless 1410S con antena 781S**, orientado a aprender Modbus y a visualizar variables típicas de una instalación petrolera **sin necesidad de instrumentos, gateways, cables ni otro hardware externo**.
 
-El proyecto combina un servidor Modbus TCP, una simulación de proceso y una interfaz web local. Permite observar cómo un cliente —por ejemplo, **Open ModScan**— consulta registros, interpreta valores de 32 bits, escribe variables y recibe respuestas cuando un punto está disponible o fuera del mapa.
+El proyecto combina servidores **Modbus RTU y Modbus TCP**, una simulación de proceso y una interfaz web local. Permite observar cómo un cliente —por ejemplo, **Open ModScan**— consulta registros, interpreta valores de 32 bits, escribe variables y recibe respuestas cuando un punto está disponible o fuera del mapa. Ambos transportes comparten exactamente el mismo mapa de sensores.
 
 > **Propósito educativo:** este proyecto no es el firmware de Emerson, no implementa WirelessHART y no debe utilizarse para operar equipos reales, funciones de seguridad o procesos productivos.
 
@@ -24,6 +24,11 @@ Todo se ejecuta localmente. La página web sirve como panel de control y como ay
 
 ## Qué incluye
 
+- Selector de modo **Modbus RTU / Modbus TCP** en la interfaz.
+- Arranque predeterminado en **RTU, COM6, 9600, 8N1**, Device ID `1`.
+- Configuración RTU de puerto, velocidad, bits de datos, paridad, bits de parada y esclavo.
+- Última configuración válida guardada en `modbus_config.json` y recuperada al reiniciar.
+- Detección de puertos COM disponibles y mensajes de error sin cerrar la interfaz.
 - Servidor **Modbus TCP** en `127.0.0.1`.
 - Puerto `502`, con fallback automático a `1502` si el primero no está disponible.
 - `Device ID` / `Unit ID`: `1`.
@@ -53,25 +58,25 @@ Las dos variantes comparten el modelo de registros y las funciones principales. 
 | Trama | MBAP + PDU | Dirección + PDU + CRC |
 | Integridad | Controles de la pila TCP/IP y Ethernet | CRC incluido en cada trama RTU |
 | Configuración típica | IP, puerto `502`, Unit ID | COM, baudios, bits, paridad y stop bits |
-| Cliente en este laboratorio | Open ModScan | Open ModScan u otro maestro RTU, en una versión futura |
-| Hardware para este proyecto | Ninguno | Requerirá puertos serie virtuales o hardware serie cuando se implemente |
+| Cliente en este laboratorio | Open ModScan | Open ModScan u otro maestro RTU |
+| Hardware para este proyecto | Ninguno | Puerto serie, adaptador USB–RS-485 o un par de puertos COM virtuales |
 
 En ambos casos, el maestro inicia las consultas. Open ModScan actúa como maestro/cliente y este simulador responde como servidor/esclavo.
 
-### Alcance actual y próximas versiones
+### Selección y cambio de modo
 
-**La versión actual implementa únicamente Modbus TCP.**
+**La versión actual implementa Modbus RTU y Modbus TCP.** El modo predeterminado es **RTU en COM6**. Desde el panel **Conexión Modbus** se puede cambiar el modo y pulsar **Aplicar y activar**; el transporte anterior se cierra antes de abrir el nuevo.
 
-La compatibilidad con **Modbus RTU está planificada para próximas versiones**. El objetivo es reutilizar el mismo mapa y la misma interfaz, agregando:
+Para RTU se configuran:
 
-- Selección de puerto `COM`.
-- Dirección de esclavo configurable.
-- Velocidad, bits de datos, paridad y bits de parada.
-- Tramas RTU con validación CRC.
-- Opción de práctica mediante puertos serie virtuales.
-- Integración opcional con adaptadores USB–RS-485.
+- Puerto `COM` (predeterminado `COM6`).
+- Velocidad: `1200` a `115200` baudios (predeterminado `9600`).
+- Bits de datos, paridad y bits de parada (predeterminado `8N1`).
+- Dirección de esclavo / Device ID (`1` a `247`).
 
-Hasta que esa funcionalidad esté disponible, la configuración serie visible en algunas pantallas de Open ModScan no se utiliza.
+El maestro debe utilizar exactamente los mismos parámetros. Para una prueba local sin hardware se necesita un **par de puertos serie virtuales cruzados**: el simulador abre un extremo y Open ModScan el otro. Un solo COM no puede ser abierto como maestro y esclavo a la vez.
+
+La última configuración que haya iniciado correctamente se guarda en `modbus_config.json`. Si COM6 no existe o está ocupado, la interfaz web permanece disponible para corregir la configuración o cambiar a TCP.
 
 ## Requisitos
 
@@ -80,7 +85,14 @@ Hasta que esa funcionalidad esté disponible, la configuración serie visible en
 - Un navegador web.
 - Open ModScan es opcional, pero recomendado para las prácticas de cliente.
 
-El servidor utiliza la biblioteca estándar de Python. **No requiere instalar paquetes de Python ni dependencias de npm.**
+- `pyserial 3.5` para la comunicación serie.
+- `pymodbus 3.8.3` para el CRC y las tramas RTU, además de las pruebas con cliente.
+
+Las dependencias quedan declaradas en `requirements.txt`. `iniciar.bat` las instala automáticamente si faltan. Para instalarlas manualmente:
+
+```bash
+python -m pip install -r requirements.txt
+```
 
 ## Puesta en marcha
 
@@ -263,6 +275,14 @@ El mapa Emerson utilizado como referencia publica los booleanos como holding reg
 - Leer `SYSTEM_DIAG.CONST_FLOAT` en `49013`, base 1, y verificar que decodifique `12345.0`.
 - No interpretar cada registro como un entero independiente.
 
+### RTU no recibe pedidos o indica puerto ocupado
+
+- Cerrar Open ModScan u otra aplicación que ya tenga abierto el COM del simulador.
+- Confirmar que el maestro use el otro extremo del par virtual o del enlace RS-485.
+- Igualar COM, baudios, bits de datos, paridad, stop bits y Device ID.
+- Revisar el mensaje del panel **Conexión Modbus** y los llamados registrados.
+- Un error de CRC suele indicar parámetros serie distintos, ruido o una trama incompleta.
+
 ### El puerto 502 no está disponible
 
 El simulador intenta automáticamente `1502`. La interfaz y el terminal muestran el puerto efectivo; ese mismo puerto debe configurarse en Open ModScan.
@@ -271,23 +291,35 @@ El simulador intenta automáticamente `1502`. La interfaz y el terminal muestran
 
 ```text
 modbus-test/
-├── server.py       # Servidor Modbus TCP, simulación, API y autoprueba
-├── iniciar.bat     # Inicio rápido en Windows
-├── package.json    # Comandos npm run dev / npm start
-├── README.md       # Esta guía
+├── server.py          # Servidores RTU/TCP, simulación, API y autopruebas
+├── iniciar.bat        # Inicio rápido e instalación de dependencias
+├── requirements.txt   # pyserial y pymodbus
+├── package.json       # Comandos npm run dev / npm start
+├── modbus_config.json # Última conexión válida; se crea al aplicarla
+├── README.md          # Esta guía
+├── tests/             # Verificaciones TCP, RTU, API y persistencia
 └── web/
-    └── index.html  # Interfaz web local
+    └── index.html     # Interfaz web local
 ```
 
 ## Verificación
 
-Al arrancar, el servidor ejecuta una autoprueba del protocolo que incluye lectura del float de referencia, diagnóstico, escritura `FC16`, lectura posterior, registros sin mapear y respuestas de excepción.
+Al arrancar, el servidor ejecuta una autoprueba del transporte seleccionado. La prueba TCP incluye lectura del float de referencia, diagnóstico, escritura `FC16`, lectura posterior, registros sin mapear y respuestas de excepción. La prueba RTU valida trama, float, CRC de respuesta, descarte de CRC inválido y filtrado por dirección de esclavo sin transmitir datos al puerto físico.
 
 También puede comprobarse la sintaxis de Python con:
 
 ```bash
 python -m py_compile server.py
 ```
+
+Con la aplicación iniciada en el puerto web `7100`, las pruebas integrales se ejecutan así:
+
+```bash
+python tests/integration_check.py http://127.0.0.1:7100
+python tests/rtu_socket_check.py
+```
+
+La primera prueba cambia entre RTU y TCP, usa un cliente `pymodbus`, valida escrituras y comprueba la persistencia. La segunda crea dos extremos serie virtuales locales y verifica RTU extremo a extremo sin escribir a un COM físico.
 
 ## Referencia y límites
 

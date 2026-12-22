@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""Simulador Modbus TCP del Emerson Wireless 1410S (manual 00809-0600-4410, rev. AD).
+"""Simulador de sensores virtuales Modbus RTU/TCP del Emerson Wireless 1410S.
 
-El 1410S, con la antena 781S, es la generación que reemplaza a los gateway
-1420, 1410, 1410D y 1410H. Este proceso no es el firmware de Emerson: habla
-Modbus TCP como lo hace ese gateway para que Open ModScan pueda leerlo.
+El mapa y el proceso son compartidos por ambos transportes:
+  - Modbus RTU sobre puerto serie (pyserial + tramas/CRC de pymodbus).
+  - Modbus TCP sobre Ethernet, con MBAP y el mismo PDU.
 
-Reglas de mapa tomadas del manual:
+Reglas de mapa tomadas del manual 00809-0600-4410, rev. AD:
   - Registros 0-19999: booleanos, un holding por punto, valor 0 o 1 (no coils).
   - Registros 20000+: float IEEE-754 o enteros. Cada float ocupa dos registros.
   - Orden de float por defecto: el primer registro es la palabra alta.
@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import random
 import socket
 import struct
@@ -35,17 +36,33 @@ import sys
 import threading
 import time
 import webbrowser
+from copy import deepcopy
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import serial
+from pymodbus.framer.rtu import FramerRTU
+from serial.tools import list_ports
+
 HOST = "127.0.0.1"
 BIND_HOST = HOST
 WEB_PORT = 8080
-UNIT_ID = 1
 ROOT = Path(__file__).resolve().parent
+CONFIG_PATH = ROOT / "modbus_config.json"
 IGNORE = b""
+DEFAULT_CONFIG = {
+    "mode": "rtu",
+    "unitId": 1,
+    "rtu": {
+        "port": "COM6",
+        "baudrate": 9600,
+        "bytesize": 8,
+        "parity": "N",
+        "stopbits": 1,
+    },
+}
 
 # tag, param, model, group, reg, unit, value, lo, hi, noise, step, high, low
 PROCESS = [
@@ -275,7 +292,13 @@ class Plant:
         self.auto = True
         self.swap_float = False
         self.error_as_nan = False
-        self.modbus_port = 1502
+        self.modbus_mode = "rtu"
+        self.modbus_running = False
+        self.modbus_error = "Transporte no iniciado"
+        self.modbus_port: int | None = None
+        self.unit_id = 1
+        self.serial_config = deepcopy(DEFAULT_CONFIG["rtu"])
+        self.serial_ports: list[str] = []
         self.overlay: dict[int, int] = {}
         self.word_cache: dict[int, list[int]] = {}
         self.logs: list[dict] = []
@@ -630,7 +653,16 @@ class Plant:
                 "gateway": "Emerson Wireless 1410S",
                 "antenna": "781S",
                 "manual": "00809-0600-4410 Rev AD (febrero 2026)",
-                "modbus": {"host": HOST, "port": self.modbus_port, "unitId": UNIT_ID},
+                "modbus": {
+                    "mode": self.modbus_mode,
+                    "running": self.modbus_running,
+                    "error": self.modbus_error,
+                    "host": HOST,
+                    "port": self.modbus_port,
+                    "unitId": self.unit_id,
+                    "serial": dict(self.serial_config),
+                    "availablePorts": list(self.serial_ports),
+                },
                 "swapFloat": self.swap_float,
                 "errorAsNan": self.error_as_nan,
                 "auto": self.auto,
@@ -669,9 +701,9 @@ def process_pdu(unit: int, pdu: bytes, peer: tuple) -> bytes | None:
     plant.rx += 1
     fn = pdu[0]
     who = f"{peer[0]}:{peer[1]}"
-    if unit != UNIT_ID:
+    if unit != plant.unit_id:
         plant.ignored += 1
-        plant.log(f"{who}  uid={unit} ignorado (el 1410S está en Device ID {UNIT_ID})")
+        plant.log(f"{who}  uid={unit} ignorado (el simulador está en Device ID {plant.unit_id})")
         return IGNORE
 
     def log(msg: str) -> None:
@@ -747,60 +779,301 @@ def recv_exact(conn: socket.socket, size: int) -> bytes | None:
     return bytes(buf)
 
 
-def handle_client(conn: socket.socket, peer: tuple) -> None:
+def normalize_config(data: dict) -> dict:
+    """Valida la configuración compartida por la API, el archivo y el arranque."""
+    rtu_data = data.get("rtu", {})
+    if not isinstance(rtu_data, dict):
+        raise ValueError("La configuración RTU debe ser un objeto")
+    mode = str(data.get("mode", "rtu")).lower()
+    if mode not in ("rtu", "tcp"):
+        raise ValueError("El modo debe ser RTU o TCP")
     try:
-        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        while True:
-            header = recv_exact(conn, 7)
-            if header is None:
-                break
-            tid, proto, length, unit = struct.unpack(">HHHB", header)
-            if proto != 0 or length < 2 or length > 260:
-                plant.corrupt += 1
-                plant.log(f"{peer[0]}:{peer[1]}  MBAP inválido proto={proto} len={length}")
-                break
-            pdu = recv_exact(conn, length - 1)
-            if pdu is None:
-                break
-            resp = process_pdu(unit, pdu, peer)
-            if resp is None:
-                break
-            if resp == IGNORE:
-                continue
-            conn.sendall(struct.pack(">HHHB", tid, 0, len(resp) + 1, unit) + resp)
-    except (ConnectionError, TimeoutError, OSError):
-        pass
-    finally:
-        conn.close()
+        unit_id = int(data.get("unitId", 1))
+        baudrate = int(rtu_data.get("baudrate", 9600))
+        bytesize = int(rtu_data.get("bytesize", 8))
+        stopbits = int(rtu_data.get("stopbits", 1))
+    except (TypeError, ValueError) as err:
+        raise ValueError("Parámetros Modbus numéricos inválidos") from err
+    port_value = str(rtu_data.get("port", "COM6")).strip()
+    port = port_value.upper() if port_value.upper().startswith("COM") else port_value
+    parity = str(rtu_data.get("parity", "N")).strip().upper()
+    if not 1 <= unit_id <= 247:
+        raise ValueError("Device ID debe estar entre 1 y 247")
+    if not port or len(port) > 64:
+        raise ValueError("Indicá un puerto serie válido, por ejemplo COM6")
+    if baudrate not in (1200, 2400, 4800, 9600, 19200, 38400, 57600, 115200):
+        raise ValueError("Velocidad serie no soportada")
+    if bytesize not in (7, 8):
+        raise ValueError("Bits de datos debe ser 7 u 8")
+    if parity not in ("N", "E", "O"):
+        raise ValueError("Paridad debe ser N, E u O")
+    if stopbits not in (1, 2):
+        raise ValueError("Bits de parada debe ser 1 o 2")
+    return {
+        "mode": mode,
+        "unitId": unit_id,
+        "rtu": {
+            "port": port,
+            "baudrate": baudrate,
+            "bytesize": bytesize,
+            "parity": parity,
+            "stopbits": stopbits,
+        },
+    }
 
 
-def modbus_loop(ready: threading.Event, errors: list[str]) -> None:
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    bound = None
-    for port in (502, 1502):
+def load_config() -> dict:
+    try:
+        data = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("configuración inválida")
+        return normalize_config(data)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        return deepcopy(DEFAULT_CONFIG)
+
+
+def save_config(config: dict) -> None:
+    temp = CONFIG_PATH.with_suffix(".tmp")
+    temp.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    temp.replace(CONFIG_PATH)
+
+
+def available_serial_ports() -> list[str]:
+    try:
+        return sorted(port.device for port in list_ports.comports())
+    except (OSError, serial.SerialException):
+        return []
+
+
+def make_rtu_frame(unit: int, pdu: bytes) -> bytes:
+    body = bytes([unit]) + pdu
+    return body + FramerRTU.compute_CRC(body).to_bytes(2, "big")
+
+
+def rtu_response(frame: bytes, source: tuple[str, str]) -> bytes | None:
+    """Decodifica una trama RTU y devuelve la respuesta lista para el puerto."""
+    if len(frame) < 4 or len(frame) > 256:
+        plant.corrupt += 1
+        plant.log(f"{source[0]}:{source[1]}  trama RTU inválida ({len(frame)} bytes)")
+        return None
+    body, crc_bytes = frame[:-2], frame[-2:]
+    received_crc = int.from_bytes(crc_bytes, "big")
+    if not FramerRTU.check_CRC(body, received_crc):
+        plant.corrupt += 1
+        plant.log(f"{source[0]}:{source[1]}  CRC inválido; trama descartada ({frame.hex(' ').upper()})")
+        return None
+    unit, pdu = body[0], body[1:]
+    response = process_pdu(unit, pdu, source)
+    if response is None or response == IGNORE:
+        return None
+    return make_rtu_frame(unit, response)
+
+
+class RtuServer:
+    def __init__(self, config: dict) -> None:
+        self.config = config
+        self.serial_port: serial.Serial | None = None
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        bits_per_char = 1 + config["bytesize"] + (config["parity"] != "N") + config["stopbits"]
+        self.frame_gap = 0.00175 if config["baudrate"] > 19200 else 3.5 * bits_per_char / config["baudrate"]
+
+    def start(self) -> None:
+        self.serial_port = serial.serial_for_url(
+            self.config["port"],
+            baudrate=self.config["baudrate"],
+            bytesize=self.config["bytesize"],
+            parity=self.config["parity"],
+            stopbits=self.config["stopbits"],
+            timeout=self.frame_gap,
+            write_timeout=2,
+            exclusive=True,
+        )
+        self.serial_port.reset_input_buffer()
+        self.serial_port.reset_output_buffer()
+        self.thread = threading.Thread(target=self._run, name="modbus-rtu", daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        assert self.serial_port is not None
+        while not self.stop_event.is_set():
+            try:
+                first = self.serial_port.read(1)
+                if not first:
+                    continue
+                frame = bytearray(first)
+                while len(frame) < 256 and not self.stop_event.is_set():
+                    waiting = self.serial_port.in_waiting
+                    chunk = self.serial_port.read(min(256 - len(frame), max(1, waiting)))
+                    if not chunk:
+                        break
+                    frame.extend(chunk)
+                response = rtu_response(bytes(frame), (self.config["port"], "RTU"))
+                if response is not None and not self.stop_event.is_set():
+                    self.serial_port.write(response)
+                    self.serial_port.flush()
+            except (serial.SerialException, OSError, AttributeError) as err:
+                if not self.stop_event.is_set():
+                    message = f"RTU {self.config['port']} desconectado: {err}"
+                    with plant.lock:
+                        plant.modbus_running = False
+                        plant.modbus_error = message
+                    plant.log(message)
+                break
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        if self.serial_port is not None:
+            try:
+                self.serial_port.close()
+            except (serial.SerialException, OSError):
+                pass
+        if self.thread is not None and self.thread is not threading.current_thread():
+            self.thread.join(timeout=2)
+
+
+class TcpServer:
+    def __init__(self) -> None:
+        self.socket: socket.socket | None = None
+        self.port: int | None = None
+        self.stop_event = threading.Event()
+        self.thread: threading.Thread | None = None
+        self.clients: set[socket.socket] = set()
+        self.clients_lock = threading.Lock()
+
+    def start(self) -> None:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name != "nt":
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        last: OSError | None = None
+        for port in (502, 1502):
+            try:
+                srv.bind((BIND_HOST, port))
+                self.port = port
+                break
+            except OSError as err:
+                last = err
+        if self.port is None:
+            srv.close()
+            raise OSError(f"No pude abrir Modbus TCP en {BIND_HOST}:502 ni :1502 ({last})")
+        srv.listen(16)
+        self.socket = srv
+        self.thread = threading.Thread(target=self._run, name="modbus-tcp", daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        assert self.socket is not None
+        while not self.stop_event.is_set():
+            try:
+                conn, peer = self.socket.accept()
+            except OSError:
+                break
+            with self.clients_lock:
+                self.clients.add(conn)
+            threading.Thread(target=self._handle_client, args=(conn, peer), daemon=True).start()
+
+    def _handle_client(self, conn: socket.socket, peer: tuple) -> None:
         try:
-            srv.bind((BIND_HOST, port))
-            bound = port
-            break
-        except OSError as err:
-            last = err
-            continue
-    if bound is None:
-        errors.append(f"No pude abrir Modbus en {HOST}:502 ni :1502 ({last})")
-        ready.set()
-        srv.close()
-        return
-    plant.modbus_port = bound
-    srv.listen(16)
-    ready.set()
-    print(f"Modbus TCP  {HOST}:{bound}   Device ID {UNIT_ID}   (1410S)", flush=True)
-    while True:
-        try:
-            conn, peer = srv.accept()
-        except OSError:
-            break
-        threading.Thread(target=handle_client, args=(conn, peer), daemon=True).start()
+            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            while not self.stop_event.is_set():
+                header = recv_exact(conn, 7)
+                if header is None:
+                    break
+                tid, proto, length, unit = struct.unpack(">HHHB", header)
+                if proto != 0 or length < 2 or length > 260:
+                    plant.corrupt += 1
+                    plant.log(f"{peer[0]}:{peer[1]}  MBAP inválido proto={proto} len={length}")
+                    break
+                pdu = recv_exact(conn, length - 1)
+                if pdu is None:
+                    break
+                resp = process_pdu(unit, pdu, peer)
+                if resp is None:
+                    break
+                if resp == IGNORE:
+                    continue
+                conn.sendall(struct.pack(">HHHB", tid, 0, len(resp) + 1, unit) + resp)
+        except (ConnectionError, TimeoutError, OSError):
+            pass
+        finally:
+            with self.clients_lock:
+                self.clients.discard(conn)
+            conn.close()
+
+    def stop(self) -> None:
+        self.stop_event.set()
+        if self.socket is not None:
+            try:
+                self.socket.close()
+            except OSError:
+                pass
+        with self.clients_lock:
+            clients = list(self.clients)
+        for conn in clients:
+            try:
+                conn.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            conn.close()
+        if self.thread is not None and self.thread is not threading.current_thread():
+            self.thread.join(timeout=2)
+
+
+class ModbusManager:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.server: RtuServer | TcpServer | None = None
+
+    def configure(self, data: dict, persist: bool = True) -> dict:
+        config = normalize_config(data)
+        with self.lock:
+            self.stop()
+            ports = available_serial_ports()
+            with plant.lock:
+                plant.modbus_mode = config["mode"]
+                plant.modbus_running = False
+                plant.modbus_error = None
+                plant.modbus_port = None
+                plant.unit_id = config["unitId"]
+                plant.serial_config = deepcopy(config["rtu"])
+                plant.serial_ports = ports
+            try:
+                if config["mode"] == "rtu":
+                    server: RtuServer | TcpServer = RtuServer(config["rtu"])
+                    server.start()
+                    endpoint = f"RTU {config['rtu']['port']}, {config['rtu']['baudrate']} baudios"
+                else:
+                    server = TcpServer()
+                    server.start()
+                    assert isinstance(server, TcpServer)
+                    endpoint = f"TCP {HOST}:{server.port}"
+                    with plant.lock:
+                        plant.modbus_port = server.port
+                self.server = server
+                with plant.lock:
+                    plant.modbus_running = True
+                    plant.modbus_error = None
+                if persist:
+                    save_config(config)
+                plant.log(f"sistema  Modbus {endpoint} activo; Device ID {config['unitId']}")
+                return plant.snapshot()
+            except (OSError, ValueError, serial.SerialException) as err:
+                message = str(err)
+                with plant.lock:
+                    plant.modbus_running = False
+                    plant.modbus_error = message
+                plant.log(f"sistema  No se pudo iniciar Modbus {config['mode'].upper()}: {message}")
+                raise ValueError(message) from err
+
+    def stop(self) -> None:
+        server, self.server = self.server, None
+        if server is not None:
+            server.stop()
+        with plant.lock:
+            plant.modbus_running = False
+
+
+modbus_manager = ModbusManager()
 
 
 def sim_loop() -> None:
@@ -856,6 +1129,14 @@ class Handler(BaseHTTPRequestHandler):
             data = self._read_json()
         except (ValueError, json.JSONDecodeError):
             self._json(400, {"error": "JSON inválido"})
+            return
+        if path == "/api/modbus":
+            try:
+                snapshot = modbus_manager.configure(data)
+            except ValueError as err:
+                self._json(400, {"error": str(err), "state": plant.snapshot()})
+                return
+            self._json(200, snapshot)
             return
         if path == "/api/connect":
             try:
@@ -941,7 +1222,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def self_test() -> None:
     def transact(sock: socket.socket, pdu: bytes, tid: int = 7) -> bytes:
-        sock.sendall(struct.pack(">HHHB", tid, 0, len(pdu) + 1, UNIT_ID) + pdu)
+        sock.sendall(struct.pack(">HHHB", tid, 0, len(pdu) + 1, plant.unit_id) + pdu)
         header = recv_exact(sock, 7)
         if header is None:
             raise RuntimeError("sin respuesta")
@@ -986,10 +1267,34 @@ def self_test() -> None:
         print(f"Autoprueba 1410S OK ({len(cases)} casos)", flush=True)
 
 
+def rtu_self_test() -> None:
+    """Prueba el mismo codificador/decodificador RTU sin escribir al puerto físico."""
+    cases = []
+    request = make_rtu_frame(plant.unit_id, struct.pack(">BHH", 3, 49012, 2))
+    response = rtu_response(request, ("autoprueba", "RTU"))
+    if response and len(response) == 9:
+        words = struct.unpack(">HH", response[3:7])
+        cases.append(("trama y float 12345.0", response[1] == 3 and words == float_to_words(12345.0, False)))
+        cases.append(("CRC de respuesta", FramerRTU.check_CRC(response[:-2], int.from_bytes(response[-2:], "big"))))
+    else:
+        cases.append(("respuesta RTU", False))
+    corrupt = bytearray(request)
+    corrupt[-1] ^= 0xFF
+    cases.append(("CRC inválido descartado", rtu_response(bytes(corrupt), ("autoprueba", "RTU")) is None))
+    other_unit = (plant.unit_id % 247) + 1
+    wrong_unit = make_rtu_frame(other_unit, struct.pack(">BHH", 3, 49012, 2))
+    cases.append(("otro esclavo ignorado", rtu_response(wrong_unit, ("autoprueba", "RTU")) is None))
+    bad = [name for name, ok in cases if not ok]
+    if bad:
+        print("Autoprueba RTU con fallas: " + ", ".join(bad), flush=True)
+    else:
+        print(f"Autoprueba RTU OK ({len(cases)} casos)", flush=True)
+
+
 def main() -> None:
     global HOST, BIND_HOST, WEB_PORT
-    parser = argparse.ArgumentParser(description="Simulador local Modbus TCP Emerson 1410S")
-    parser.add_argument("--host", default="127.0.0.1", help="Interfaz de red para los servidores")
+    parser = argparse.ArgumentParser(description="Simulador local Modbus RTU/TCP Emerson 1410S")
+    parser.add_argument("--host", default="0.0.0.0", help="Interfaz de red para los servidores")
     parser.add_argument("--port", type=int, default=8080, help="Puerto de la interfaz web")
     parser.add_argument("--no-browser", action="store_true", help="No abrir el navegador automáticamente")
     args = parser.parse_args()
@@ -998,27 +1303,35 @@ def main() -> None:
     WEB_PORT = args.port
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    ready = threading.Event()
-    errors: list[str] = []
-    threading.Thread(target=modbus_loop, args=(ready, errors), daemon=True).start()
-    threading.Thread(target=sim_loop, daemon=True).start()
-    ready.wait(5)
-    if errors:
-        print(errors[0], flush=True)
-        sys.exit(1)
+    config = load_config()
     try:
-        self_test()
-    except Exception as err:
-        print(f"Autoprueba no pasó: {err}", flush=True)
+        modbus_manager.configure(config, persist=False)
+    except ValueError as err:
+        print(f"Aviso: {err}. La interfaz web seguirá disponible para cambiar la configuración.", flush=True)
+    threading.Thread(target=sim_loop, daemon=True).start()
+    if plant.modbus_running:
+        try:
+            if plant.modbus_mode == "tcp":
+                self_test()
+            else:
+                rtu_self_test()
+        except Exception as err:
+            print(f"Autoprueba no pasó: {err}", flush=True)
     try:
         httpd = ThreadingHTTPServer((BIND_HOST, WEB_PORT), Handler)
     except OSError as err:
         print(f"No pude abrir la web en {BIND_HOST}:{WEB_PORT} ({err})", flush=True)
+        modbus_manager.stop()
         sys.exit(1)
     url = f"http://{HOST}:{WEB_PORT}"
     print(f"Interfaz web {url}", flush=True)
-    print(f"Open ModScan: {HOST}:{plant.modbus_port}  Device ID {UNIT_ID}  FC03 addr 20000 len 2 (float)", flush=True)
-    print("Prueba de byte order: FC03 addr 49012 len 2 debe ser 12345.0", flush=True)
+    if plant.modbus_running:
+        if plant.modbus_mode == "rtu":
+            rtu = plant.serial_config
+            print(f"Modbus RTU: {rtu['port']} · {rtu['baudrate']} · {rtu['bytesize']}{rtu['parity']}{rtu['stopbits']} · Device ID {plant.unit_id}", flush=True)
+        else:
+            print(f"Modbus TCP: {HOST}:{plant.modbus_port} · Device ID {plant.unit_id}", flush=True)
+        print("Lectura inicial: FC03 addr 20000 len 2 (float)", flush=True)
     print("Ctrl+C para detener", flush=True)
     if not args.no_browser:
         webbrowser.open(url)
@@ -1026,7 +1339,9 @@ def main() -> None:
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nDetenido", flush=True)
-        httpd.shutdown()
+    finally:
+        modbus_manager.stop()
+        httpd.server_close()
 
 
 if __name__ == "__main__":
